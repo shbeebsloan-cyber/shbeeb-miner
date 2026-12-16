@@ -1,0 +1,5 @@
+numpy>=2.2,<3
+PySide6-Essentials>=6.8,<7
+psutil>=7,<8
+certifi>=2025.1
+pyopencl>=2025.1

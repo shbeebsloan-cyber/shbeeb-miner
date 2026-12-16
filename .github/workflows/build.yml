@@ -1,0 +1,50 @@
+name: Build Shbeeb Miner
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-24.04, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libegl1 libxkbcommon0 libxcb-cursor0 libgl1 ocl-icd-libopencl1
+      - run: python bootstrap.py --build
+      - name: Exercise workers against a local pool
+        shell: bash
+        run: |
+          if [[ -f .desktop-env/Scripts/python.exe ]]; then
+            python_bin=.desktop-env/Scripts/python.exe
+          else
+            python_bin=.desktop-env/bin/python
+          fi
+          "$python_bin" test_shares.py
+          "$python_bin" test_routing.py
+          "$python_bin" test_desktop.py
+          "$python_bin" verify_build.py
+      - name: Archive desktop build
+        shell: bash
+        run: |
+          cd dist
+          if [[ -d 'Shbeeb Miner.app' ]]; then
+            ditto -c -k --keepParent 'Shbeeb Miner.app' ../mac.zip
+          elif [[ -f 'Shbeeb Miner/Shbeeb Miner.exe' ]]; then
+            test -s ../Shbeeb-Miner-Windows-x64.zip
+          else
+            tar -czf ../desktop.tar.gz 'Shbeeb Miner'
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Shbeeb-Miner-${{ matrix.os }}
+          compression-level: 0
+          path: |
+            mac.zip
+            desktop.tar.gz
+            Shbeeb-Miner-Windows-x64.zip

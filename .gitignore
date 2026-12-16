@@ -1,0 +1,16 @@
+# whitelist: source, kernels, docs and tests only
+/*
+!/.gitignore
+!/.github/
+!/*.py
+!/*.cl
+!/*.cu
+!/*.cubin
+!/README.md
+!/LICENSE
+!/requirements.txt
+!/icon.png
+!/Shbeeb Miner.cmd
+!/Shbeeb Miner.sh
+!/Shbeeb Miner.spec
+__pycache__/
