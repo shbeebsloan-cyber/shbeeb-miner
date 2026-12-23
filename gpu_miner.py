@@ -580,10 +580,13 @@ GPU_API = "OpenCL"   # what runs the graphics path; the Mac engine changes it to
 WORK_SECONDS = 15    # fetch new work at least this often
 
 
+MAX_SENDING = 16     # shares on their way to the pool at once
+
+
 def pool_loop(a, hasher, label):
     """Pool mining: get work, look for shares (and blocks), send them back. Shares are sent, and the next work is
     fetched, on their own threads, so the card never waits for the network."""
-    from concurrent.futures import ThreadPoolExecutor
+    from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
     base = a.pool.rstrip("/")
     found, shares, rejected, hashes, t0, last_report = 0, 0, 0, 0, time.time(), time.time()
     since_hashes, since_t = 0, time.time()
@@ -643,7 +646,9 @@ def pool_loop(a, hasher, label):
                 nonce = struct.unpack("<I", solved[76:80])[0]
                 hashes += nonce + 1 - start
                 start = nonce + 1
-                sent.append((sender.submit(pool_post, base + "/api/submit", {"job": w["job"], "nonce": nonce}), nonce, w["job"], w["height"]))
+                sent.append((sender.submit(pool_post, base + "/api/submit", {"job": w["job"], "nonce": nonce}), nonce, w["job"], w.get("height", "?")))
+                if len(sent) >= MAX_SENDING:     # the pool can't keep up: wait for it
+                    wait([s[0] for s in sent], return_when=FIRST_COMPLETED)
             else:
                 hashes += count
                 start += count
