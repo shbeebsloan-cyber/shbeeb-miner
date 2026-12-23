@@ -28,9 +28,9 @@ def hardware(name):
     model = re.search(r'(?i)(?:rtx[ _-]?)?((?:30|40|50)[6789]0(?:ti)?)(?!\d)', name)
     if model:
         return 'RTX '+model[1].upper()
-    tag = re.search(r'(?i)(?:^|[-_])(cpu|super|cuda|opencl|mps|gpu)\d*$', name)
+    tag = re.search(r'(?i)(?:^|[-_])(cpu|super|metal|cuda|opencl|mps|gpu)\d*$', name)
     if tag:
-        return {'cpu':'CPU','super':'GPU · Turbo','cuda':'GPU · CUDA','opencl':'GPU · OpenCL',
+        return {'cpu':'CPU','super':'GPU · Turbo','metal':'GPU · Turbo','cuda':'GPU · CUDA','opencl':'GPU · OpenCL',
                 'mps':'GPU · Metal','gpu':'GPU'}[tag[1].lower()]
     return 'Unknown'
 

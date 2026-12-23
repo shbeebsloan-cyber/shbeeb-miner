@@ -516,7 +516,7 @@ def bench(a, hasher, label):
     rate = n / dt
     w = watts[len(watts) // 4:] or watts                     # skip the ramp-up
     power = f"{sum(w) / len(w):.0f} W measured" if w else "power: add your card's draw (W)"
-    engine = "CUDA" if label.startswith("CUDA") else "OpenCL" if label.startswith("OpenCL") else a.device
+    engine = "CUDA" if label.startswith("CUDA") else GPU_API if label.startswith(GPU_API) else a.device
     print(f"\nShbeeb benchmark: {name} | {rate:,.0f} guesses/s | {power} | {engine}, batch {a.batch}, {dt:.0f} s", flush=True)
     print("Post that line in the Shbeeb Coin Discord to add your card to https://shbeebcoin.com/benchmarks", flush=True)
 
@@ -576,15 +576,54 @@ def write_stats(a, hasher, label, rate, shares, rejected, found, t0, guesses_per
     os.replace(tmp, a.stats_file)   # readers never see a half-written file
 
 
+GPU_API = "OpenCL"   # what runs the graphics path; the Mac engine changes it to Metal
+WORK_SECONDS = 15    # fetch new work at least this often
+
+
 def pool_loop(a, hasher, label):
-    """Pool mining: get work, look for shares (and blocks), send them back."""
+    """Pool mining: get work, look for shares (and blocks), send them back. Shares are sent, and the next work is
+    fetched, on their own threads, so the card never waits for the network."""
+    from concurrent.futures import ThreadPoolExecutor
     base = a.pool.rstrip("/")
     found, shares, rejected, hashes, t0, last_report = 0, 0, 0, 0, time.time(), time.time()
     since_hashes, since_t = 0, time.time()
     guesses_per_share, rate = None, 0
+    sender, fetcher = ThreadPoolExecutor(2), ThreadPoolExecutor(1)
+    sent, coming, old = [], None, set()     # shares on their way: (reply, nonce, job, height); jobs that ended
+
+    def fetch():
+        return fetcher.submit(pool_post, base + "/api/work", {"address": a.address, "worker": a.worker, "mode": a.mode})
+
+    def replies(job):
+        """Handle the answers that have come back; True if the current job is over."""
+        nonlocal shares, rejected, found
+        over = False
+        for item in [s for s in sent if s[0].done()]:
+            sent.remove(item)
+            reply, nonce, sent_job, height = item
+            r = reply.result()               # pool_post keeps trying while the pool is away
+            reason = r.get("error") or r.get("block_rejected") or "unknown reason"
+            if r.get("ok") or r.get("block"):
+                shares += 1
+                print(f"Share accepted (nonce {nonce}, total {shares})", flush=True)
+                if r.get("block"):
+                    found += 1
+                    print(f"BLOCK {height} found by this miner: {str(r['block'])[:16]}…", flush=True)
+            else:
+                rejected += 1
+                print(f"Share rejected: {reason}", flush=True)
+            if r.get("block") or "stale" in str(reason).lower():
+                old.add(sent_job)
+                over = over or sent_job == job
+            write_stats(a, hasher, label, rate, shares, rejected, found, t0, guesses_per_share)
+        return over
+
     print(f"mining in the pool {base} ({a.mode} mode) as {a.address}.{a.worker} on {label}", flush=True)
     while not a.blocks or found < a.blocks:
-        w = pool_post(base + "/api/work", {"address": a.address, "worker": a.worker, "mode": a.mode})
+        w = (coming or fetch()).result()
+        coming = None
+        if w["job"] in old:
+            continue
         prefix, target = bytes.fromhex(w["prefix"]), int(w["share_target"], 16)
         expected = 2**256 / (target + 1)
         if expected != guesses_per_share:
@@ -592,32 +631,25 @@ def pool_loop(a, hasher, label):
             print(f"Pool target averages {expected:,.0f} hashes per share", flush=True)
         hasher.set_template(prefix)
         started, start = time.time(), 0
-        while start < 2**32 and time.time() - started < 15:
+        while start < 2**32:
+            age = time.time() - started
+            if coming is None and age > WORK_SECONDS - 3:
+                coming = fetch()             # ask early, switch when it is here
+            if age > WORK_SECONDS and coming.done():
+                break
             count = min(a.batch, 2**32 - start)
             solved = hasher.search(prefix, start, count, target)
             if solved:
                 nonce = struct.unpack("<I", solved[76:80])[0]
                 hashes += nonce + 1 - start
                 start = nonce + 1
-                r = pool_post(base + "/api/submit", {"job": w["job"], "nonce": nonce})
-                reason = r.get("error") or r.get("block_rejected") or "unknown reason"
-                stale = "stale" in str(reason).lower()
-                if r.get("ok") or r.get("block"):
-                    shares += 1
-                    print(f"Share accepted (nonce {nonce}, total {shares})", flush=True)
-                    if r.get("block"):
-                        found += 1
-                        print(f"BLOCK {w['height']} found by this miner: {str(r['block'])[:16]}…", flush=True)
-                else:
-                    rejected += 1
-                    print(f"Share rejected: {reason}", flush=True)
-                # Report the reply immediately, without resetting the speed sample.
-                write_stats(a, hasher, label, rate, shares, rejected, found, t0, guesses_per_share)
-                if stale or r.get("block"):
-                    break
+                sent.append((sender.submit(pool_post, base + "/api/submit", {"job": w["job"], "nonce": nonce}), nonce, w["job"], w["height"]))
             else:
                 hashes += count
                 start += count
+            if replies(w["job"]):
+                coming = None                # anything fetched before the block is old too
+                break
             if time.time() - last_report > a.report_every:
                 now = time.time()
                 rate = (hashes - since_hashes) / (now - since_t)   # speed over the last interval, not since start
@@ -684,6 +716,7 @@ def main():
         try:
             hasher = CudaHasher(a.batch, a.gpu)
             opencl_self_test(hasher)
+            a.batch = hasher.batch           # the engine may prefer a size that fits the card exactly
             print(f"CUDA on {hasher.name}: self-test passed (matches the ShbeebHash reference; all work on the GPU)", flush=True)
             label = f"CUDA {hasher.name}"
         except Exception as e:
@@ -710,8 +743,8 @@ def main():
     elif a.device == "opencl":
         hasher = OpenCLHasher(a.batch, a.platform, a.gpu)
         opencl_self_test(hasher)
-        print(f"OpenCL on {hasher.name}: self-test passed (matches the ShbeebHash reference; all work on the GPU)", flush=True)
-        label = f"OpenCL {hasher.name}"
+        print(f"{GPU_API} on {hasher.name}: self-test passed (matches the ShbeebHash reference; all work on the GPU)", flush=True)
+        label = f"{GPU_API} {hasher.name}"
     else:
         hasher = Hasher(a.device, threads=int(os.getenv("OMP_NUM_THREADS","1")))
         self_test(hasher)

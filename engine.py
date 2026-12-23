@@ -65,11 +65,15 @@ def discover():
     for i,name in enumerate(cuda_driver.cards()):
         if eligible(name):
             devices.append(dict(name=name,index=i,backend='super'))
+    import metal_driver
+    metal=metal_driver.cards()
+    for i,name in enumerate(metal):
+        devices.append(dict(name=name,index=i,backend='metal'))
     try:
         import pyopencl as cl
         cards=[d for p in cl.get_platforms() for d in p.get_devices(device_type=cl.device_type.GPU)]
         for i,d in enumerate(cards):
-            if eligible(d.name): continue
+            if eligible(d.name) or d.name.strip() in metal: continue
             devices.append(dict(name=d.name.strip(),index=i,backend='opencl'))
     except Exception as e:
         print('OpenCL unavailable:',e,flush=True)
@@ -102,6 +106,13 @@ def worker(d,addr,mode,benchmark=False,label=''):
     if kind=='super':
         miner.CudaHasher=cuda_driver.make
         args+=['--device','cuda','--batch','524288']
+    elif kind=='metal':
+        # the stock miner's graphics path, with this engine in place of OpenCL
+        import metal_driver
+        miner.OpenCLHasher=metal_driver.make
+        miner.opencl_self_test=lambda h:None   # make() has already checked itself against the reference
+        miner.GPU_API='Metal'
+        args+=['--device','opencl','--batch','16384']
     elif kind in ('cpu','opencl'):
         args+=['--device',kind,'--batch','64' if kind=='cpu' else '4096']
     else:

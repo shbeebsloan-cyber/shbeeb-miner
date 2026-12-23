@@ -228,7 +228,7 @@ class Window(QWidget):
         self.listing.setAlignment(Qt.AlignTop)
         scroll.setWidget(content)
         box.addWidget(scroll,1)
-        self.note=label('Super Miner runs on GeForce RTX 30, 40 and 50 series. Other devices use Standard.',13,GRAY)
+        self.note=label('Super Miner runs on GeForce RTX 30, 40 and 50 series and Apple M chips. Other devices use Standard.',13,GRAY)
         outer.addWidget(self.note)
         self.refresh()
         self.network=dashboard(self,False)
@@ -281,7 +281,7 @@ class Window(QWidget):
                 name.setMinimumWidth(0)
                 name.setSizePolicy(name.sizePolicy().Policy.Ignored,name.sizePolicy().Policy.Preferred)
                 col.addWidget(name)
-                meta={'super':'Super Miner  ·  CUDA','opencl':'Standard  ·  OpenCL','mps':'Standard  ·  Metal','cuda':'Standard  ·  CUDA','cpu':f"Standard  ·  {len(d.get('cores',[]))} threads"}
+                meta={'super':'Super Miner  ·  CUDA','metal':'Super Miner  ·  Metal','opencl':'Standard  ·  OpenCL','mps':'Standard  ·  Metal','cuda':'Standard  ·  CUDA','cpu':f"Standard  ·  {len(d.get('cores',[]))} threads"}
                 detail=label(meta[d['backend']],13,GRAY)
                 col.addWidget(detail)
                 line.addLayout(col,1)

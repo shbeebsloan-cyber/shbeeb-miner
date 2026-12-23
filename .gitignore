@@ -6,6 +6,9 @@
 !/*.cl
 !/*.cu
 !/*.cubin
+!/*.metal
+!/*.m
+!/*.dylib
 !/README.md
 !/LICENSE
 !/requirements.txt

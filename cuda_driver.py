@@ -91,6 +91,10 @@ def make(batch,device_index):
             hit=c.c_uint32()
             check(cu.cuMemcpyDtoH_v2(ref(hit),self.found,c.c_size_t(4)))
             return count,hit.value
+        def close(self):
+            for p in [self.prefix_mem,self.bt,self.target,self.found,self.hashes]+[m for lane in self.lanes for m in lane[1:]]:
+                cu.cuMemFree_v2(p)
+            cu.cuModuleUnload(self.module)
         def pow_hashes(self,prefix,nonces):
             self.set_template(prefix)
             self._run(nonces[0],len(nonces),0,True)
@@ -105,4 +109,47 @@ def make(batch,device_index):
         if results[i]!=pow_hash(prefix+i.to_bytes(4,'little')):
             raise RuntimeError('Super Miner v6 self-test failed')
     print('Super Miner v6 passed the dual-stream self-test',flush=True)
-    return h
+    return faster(h,batch,device_index)
+
+def speed(h,secs=1.0):
+    import time
+    h.search(bytes(range(76)),0,h.batch,0)              # clocks and caches
+    t,n=time.time(),0
+    while time.time()-t<secs:
+        h.search(bytes(range(76)),n&0xffffffff,h.batch,0)
+        n+=h.batch
+    return n/(time.time()-t)
+
+def faster(old,batch,device_index):
+    """Turbo 9 if it works on this card and beats v6 here; v6 if not."""
+    import gpu_miner as gm
+    from turbo9_driver import Turbo9
+    class Turbo(gm.OpenCLHasher):
+        def __init__(self,engine):
+            self.engine,self.name,self.batch=engine,engine.name,engine.batch
+        def set_template(self,prefix):
+            self.prefix=prefix
+            self.engine.set_template(prefix)
+        def _run(self,start,count,target,keep):
+            return count,self.engine.run(start,count,target,keep) or 0xffffffff
+        def pow_hashes(self,prefix,nonces):
+            self.set_template(prefix)
+            self._run(nonces[0],len(nonces),0,True)
+            out=c.create_string_buffer(32*len(nonces))
+            check(cu_copy(out,self.engine.hashes,c.c_size_t(len(out))))
+            return [out.raw[i:i+32] for i in range(0,len(out),32)]
+    cu_copy=driver().cuMemcpyDtoH_v2
+    try:
+        engine=Turbo9(device_index)
+        engine.self_test()
+        new=Turbo(engine)
+        was,now=speed(old),speed(new)
+    except Exception as e:
+        print(f'Super Miner v9 is not for this card ({e}); using v6',flush=True)
+        return old
+    print(f'Super Miner v6: {was:,.0f}/s, v9: {now:,.0f}/s; using '+('v9' if now>was else 'v6'),flush=True)
+    if now<=was:
+        engine.close()
+        return old
+    old.close()
+    return new

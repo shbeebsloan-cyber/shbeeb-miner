@@ -31,3 +31,9 @@ for arch in ('86','89','120'):
     data=_nvrtc_cubin(Path('turbo.cu').read_text(encoding='utf8'),arch)
     Path('sm'+arch+'.cubin').write_bytes(data)
     print(arch,len(data))
+
+from turbo9_driver import compile_cubin
+for arch in ('86','89','120'):
+    data=compile_cubin(arch)
+    Path('turbo9_sm'+arch+'.cubin').write_bytes(data)
+    print('turbo 9',arch,len(data))
